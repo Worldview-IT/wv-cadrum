@@ -1,0 +1,50 @@
+# wv-cadrum: WorldView's copy of cadrum
+
+This is a private copy of [cadrum](https://github.com/lzpel/cadrum) (MIT,
+by lzpel), imported with its history on 5 December 2026 at the 0.9.3 release
+(`eec7806`, tagged `v0.9.3` here). SpeakerForge, in
+`Worldview-IT/wv-platform`, reaches OpenCASCADE (OCCT) through it, behind its
+own interface crate, `packages/solid-kernel`. ADR 0008 there records why
+(section 3, and the amendment of 5 December 2026).
+
+It is a copy, not a GitHub fork, so it can stay private until SpeakerForge
+ships. Upstream is kept as the `upstream` remote for bringing changes across.
+
+## What differs from upstream
+
+- **OCCT as shared libraries** (the `shared` feature). Upstream links OCCT
+  statically. SpeakerForge ships OCCT as separate, replaceable DLLs beside the
+  app, as the LGPL allows a user to relink them. The feature builds OCCT
+  8.0.2 from source as DLLs (there are no prebuilt shared tarballs), links
+  them dynamically, and gives a dependent's build script their folder as
+  `DEP_CADRUM_OCCT_BIN`, through the package's `links = "cadrum_occt"`.
+  The DLLs are copied into the build script's `OUT_DIR` and that folder is
+  a link search path: cargo puts a search path on `PATH` for `cargo run` and
+  `cargo test` only when it is inside the profile's output folder
+  (`target/release`), which the OCCT build folder is not. So this crate's
+  tests, and every crate that depends on it, load them without help.
+- **No code page for MSVC's resource compiler.** Upstream passes windres'
+  `-C 1252` to every target. Only the shared build compiles OCCT's version
+  resources, and under Ninja the flag reaches MSVC's preprocessor as a file
+  name, so it now goes to non-MSVC targets only.
+
+## Building
+
+The `shared` feature needs CMake and a C++ compiler; on Windows, run cargo
+inside the MSVC developer environment (`vcvars64.bat`), with
+`CMAKE_GENERATOR=Ninja` for a parallel build. Visual Studio's build tools
+carry both CMake and Ninja. The first build takes OCCT's full compile; it is
+kept in `target/occt-8_0_2_rev0_shared-<target>/`, or in `OCCT_ROOT` when that
+is set, which lets several checkouts share one build.
+
+## What the LGPL asks of whoever ships the DLLs
+
+This is a reading of the licence, not legal advice.
+
+- Ship the DLLs as separate files, with `LICENSE_LGPL_21.txt` and
+  `OCCT_LGPL_EXCEPTION.txt` from the OCCT build folder, and a notice in the
+  app.
+- Publish the source of the changes made to OCCT. The build keeps every file
+  it changed under `OCCT-8_0_2/` in the OCCT build folder (and nothing else of
+  the source tree); they come from `patches/` and from `build.rs`'s
+  `patch_or_none`.

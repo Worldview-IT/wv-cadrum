@@ -6,6 +6,8 @@ description = "cadrum is a Rust CAD crate using statically-linked, headless Open
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/lzpel/cadrum"
+# Lets a dependent's build script read `DEP_CADRUM_OCCT_BIN`, the shared build's DLL directory.
+links = "cadrum_occt"
 keywords = ["opencascade", "cad", "step", "gltf", "geometry"]
 categories = ["graphics", "science"]
 exclude = ["/figure", "/notes", "/steps", "/sandbox*", "/.github"]
@@ -16,6 +18,10 @@ default = ["png"]
 # downloading a prebuilt tarball. Off by default — most users will use the
 # prebuilt binary path.
 source = ["dep:cmake", "dep:flate2"]
+# Build OCCT as shared libraries (DLLs on Windows) and link them dynamically, so they can be
+# shipped as separate, replaceable files under the LGPL. Always built from source: there are no
+# prebuilt shared tarballs.
+shared = ["source"]
 # PNG raster output for Scene2D via tiny-skia.
 png = ["dep:tiny-skia"]
 # Pure Rust CAD backend (no OCCT dependency)

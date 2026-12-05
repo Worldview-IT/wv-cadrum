@@ -17,7 +17,8 @@ fn release_name() -> String {
 		(Ok("msvc"), false) => format!("{target}-MD"),
 		_ => target,
 	};
-	format!("occt-{}_{}-{}", OCCT_VERSION.trim_start_matches(['V', 'v']), BUILD_REVISION, target.replace('-', "_"))
+	let shared = if cfg!(feature = "shared") { "_shared" } else { "" };
+	format!("occt-{}_{}{}-{}", OCCT_VERSION.trim_start_matches(['V', 'v']), BUILD_REVISION, shared, target.replace('-', "_"))
 }
 
 fn main() {
@@ -170,10 +171,32 @@ fn apply_compiler_flags(mut apply: impl FnMut(&str)) {
 	}
 }
 
+/// Where the shared build's runtime libraries are: `bin/` beside `lib/` on Windows, `lib/` itself elsewhere.
+fn runtime_dir(occt_lib_dir: &Path) -> PathBuf {
+	occt_lib_dir.parent().map(|p| p.join("bin")).filter(|p| p.is_dir()).unwrap_or_else(|| occt_lib_dir.to_path_buf())
+}
+
 fn link_occt_libraries(occt_include: &Path, occt_lib_dir: &Path) {
 	println!("cargo:rustc-link-search=native={}", occt_lib_dir.display());
+	let kind = if cfg!(feature = "shared") { "dylib" } else { "static" };
 	for lib in OCC_LIBS {
-		println!("cargo:rustc-link-lib=static={}", lib);
+		println!("cargo:rustc-link-lib={}={}", kind, lib);
+	}
+	// shared: cargo puts a search path on PATH for `cargo run` and `cargo test` only when it is inside the profile's
+	// output folder, which the OCCT build folder is not, so the DLLs are copied into OUT_DIR. Every crate that depends
+	// on this one then loads them; `DEP_CADRUM_OCCT_BIN` names the folder to a dependent's build script, to ship them.
+	if cfg!(feature = "shared") {
+		let bin = PathBuf::from(env::var("OUT_DIR").unwrap()).join("occt-bin");
+		std::fs::create_dir_all(&bin).unwrap();
+		for entry in std::fs::read_dir(runtime_dir(occt_lib_dir)).unwrap().flatten() {
+			let name = entry.file_name().to_string_lossy().to_string();
+			let fresh = |d: &std::fs::Metadata| entry.metadata().is_ok_and(|s| s.len() == d.len() && s.modified().ok() <= d.modified().ok());
+			if (name.ends_with(".dll") || name.contains(".so")) && !std::fs::metadata(bin.join(&name)).is_ok_and(|d| fresh(&d)) {
+				std::fs::copy(entry.path(), bin.join(&name)).unwrap();
+			}
+		}
+		println!("cargo:rustc-link-search=native={}", bin.display());
+		println!("cargo:bin={}", bin.display());
 	}
 
 	// Tarball 側が "cadrum" を含む名前の static library を同梱していれば拾う。
@@ -346,7 +369,7 @@ mod source {
 
 		let mut cfg = cmake::Config::new(&source_dir);
 		cfg.profile("Release")
-			.define("BUILD_LIBRARY_TYPE", "Static")
+			.define("BUILD_LIBRARY_TYPE", if cfg!(feature = "shared") { "Shared" } else { "Static" })
 			.define("CMAKE_INSTALL_PREFIX", effective_root.to_str().unwrap())
 			.define("USE_FREETYPE", "OFF")
 			.define("USE_FREEIMAGE", "OFF")
@@ -377,8 +400,12 @@ mod source {
 			.define("BUILD_SAMPLES_MFC", "OFF")
 			.define("BUILD_SAMPLES_QT", "OFF")
 			.define("BUILD_Inspector", "OFF")
-			.define("BUILD_ENABLE_FPE_SIGNAL_HANDLER", "OFF")
-			.define("CMAKE_RC_FLAGS_INIT", "-C 1252");
+			.define("BUILD_ENABLE_FPE_SIGNAL_HANDLER", "OFF");
+		// windres' code page. MSVC's rc takes no such flag: under Ninja it reaches the preprocessor as a file name,
+		// which fails the shared build, the only one that compiles OCCT's version resources.
+		if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+			cfg.define("CMAKE_RC_FLAGS_INIT", "-C 1252");
+		}
 
 		// cmake クレートは cc-rs の CC_<target>/CXX_<target> を CMAKE_C/CXX_COMPILER へ転送しない。
 		// クロスツールチェインを env で差せるよう、ここで橋渡しする（target 非依存）。汎用(CC/CXX)
@@ -422,7 +449,10 @@ mod source {
 			Ok(())
 		}
 		// dir 以下を再帰的に走査し、whitelist以外を削除
-		prune_except(&effective_root, &occt_whitelist, &|_| false).unwrap_or_default();
+		// The shared build's DLLs live in bin/ beside lib/ on Windows; keep every one, since a DLL loads its own dependencies.
+		let runtime = super::runtime_dir(&occt_whitelist[1]);
+		let keep: Vec<PathBuf> = occt_whitelist.iter().cloned().chain([runtime]).collect();
+		prune_except(&effective_root, &keep, &|_| false).unwrap_or_default();
 		// lib/ 以下でリンクしないものを削除。whitelist に含む lib のみをホワイトリストとして残す。
 		prune_except(&occt_whitelist[1], &[], &|p| OCC_LIBS.iter().any(|lib| p.file_stem().unwrap_or_default().to_string_lossy().ends_with(lib))).unwrap_or_default();
 		// LGPL 2.1 §2: keep only patched files; remove everything else.
