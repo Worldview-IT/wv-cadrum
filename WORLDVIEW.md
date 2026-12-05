@@ -1,14 +1,16 @@
 # wv-cadrum: WorldView's copy of cadrum
 
-This is a private copy of [cadrum](https://github.com/lzpel/cadrum) (MIT,
+This is WorldView's copy of [cadrum](https://github.com/lzpel/cadrum) (MIT,
 by lzpel), imported with its history on 5 December 2026 at the 0.9.3 release
 (`eec7806`, tagged `v0.9.3` here). SpeakerForge, in
 `Worldview-IT/wv-platform`, reaches OpenCASCADE (OCCT) through it, behind its
 own interface crate, `packages/solid-kernel`. ADR 0008 there records why
 (section 3, and the amendment of 5 December 2026).
 
-It is a copy, not a GitHub fork, so it can stay private until SpeakerForge
-ships. Upstream is kept as the `upstream` remote for bringing changes across.
+It is a copy, not a GitHub fork. It began private and was made public on
+5 December 2026, so cargo and CI fetch it without credentials and the changes
+to OCCT's build are published, as the LGPL asks. Upstream is kept as the
+`upstream` remote for bringing changes across.
 
 ## What differs from upstream
 
