@@ -1,7 +1,7 @@
 //! The BRep reader must ignore bytes past its own payload — that is what lets the
 //! color trailer live there.
 
-use cadrum::{Color, DVec3, Solid, Step, Unit, WriteAssembly};
+use cadrum::{Color, DVec3, Solid, Step, StepHealing, Unit, WriteAssembly};
 
 fn test_box() -> Vec<Solid> {
 	vec![Solid::cube(DVec3::ZERO, DVec3::ONE)]
@@ -141,4 +141,42 @@ fn step_face_names_are_written_on_their_faces() {
 	// A name that would end early is refused.
 	let bad = std::collections::HashMap::from([(ids[0], "a\0b".to_string())]);
 	assert!(Solid::write_step_named([&cube], &bad, &mut Vec::new(), Default::default()).is_err());
+}
+
+#[test]
+fn read_step_named_gives_back_the_names_written() {
+	let cube = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+	// Five faces named, one left without; each name keyed by where its face is.
+	let mut names = std::collections::HashMap::new();
+	let mut at = Vec::new();
+	for (i, f) in cube.iter_face().take(5).enumerate() {
+		names.insert(f.id(), format!("face {i}"));
+		at.push((format!("face {i}"), f.center()));
+	}
+	let mut buf = Vec::new();
+	Solid::write_step_named([&cube], &names, &mut buf, Default::default()).unwrap();
+	let (read, back, healing) = Solid::read_step_named(&mut buf.as_slice(), Default::default()).unwrap();
+	assert_eq!(read.len(), 1);
+	assert!(read[0].is_valid());
+	assert_eq!(healing, StepHealing::default());
+	assert_eq!(back.len(), 5);
+	for (name, centre) in at {
+		let face = read[0].iter_face().find(|f| back.get(&f.id()) == Some(&name)).unwrap_or_else(|| panic!("{name} not read"));
+		assert!((face.center() - centre).length() < 1e-6, "{name} on another face");
+	}
+}
+
+#[test]
+fn read_step_named_says_what_it_sewed() {
+	// SolveSpace writes each colour's faces loose, outside any solid (#129).
+	let mut file = std::fs::File::open("steps/multicolor_solvespace.step").unwrap();
+	let (read, names, healing) = Solid::read_step_named(&mut file, Default::default()).unwrap();
+	assert!(healing.loose_faces > 0);
+	assert_eq!(healing.sewn_solids, read.len());
+	assert!(read.iter().all(Solid::is_valid));
+	// Its faces carry no names, or only ones that are not empty.
+	assert!(names.values().all(|n| !n.is_empty()));
+	// The plain reader reads the same solids.
+	let mut again = std::fs::File::open("steps/multicolor_solvespace.step").unwrap();
+	assert_eq!(Solid::read_step(&mut again, Default::default()).unwrap().len(), read.len());
 }

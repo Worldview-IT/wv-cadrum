@@ -383,7 +383,9 @@ std::unique_ptr<TopoDS_Solid> deep_copy(const TopoDS_Solid& shape) {
 // compound if no orphan faces are found (= valid STEP, zero overhead).
 //
 // If `colorMap` is non-null, remaps its keys for faces whose TShape* changed
-// during sewing (only applicable when called from the color path).
+// during sewing (only applicable when called from the color path). `nameMap`
+// is remapped the same way, and `loose` and `sewnSolids`, when non-null, are
+// given the faces sewn and the solids made of them (WorldView).
 //
 // See #129 for the reproducer and root-cause analysis.
 //
@@ -401,7 +403,10 @@ std::unique_ptr<TopoDS_Solid> deep_copy(const TopoDS_Solid& shape) {
 //     最厳設定で十分。緩めると意図しない縫合リスクが増す。
 static TopoDS_Shape try_sew_orphan_faces(
     const TopoDS_Shape& compound,
-    std::unordered_map<uint64_t, std::array<float, 3>>* colorMap)
+    std::unordered_map<uint64_t, std::array<float, 3>>* colorMap,
+    std::unordered_map<uint64_t, std::string>* nameMap = nullptr,
+    size_t* loose = nullptr,
+    size_t* sewnSolids = nullptr)
 {
     // 1. 既存 Solid と配下 face TShape* 集合を回収
     std::unordered_set<const TopoDS_TShape*> in_solid;
@@ -426,6 +431,7 @@ static TopoDS_Shape try_sew_orphan_faces(
     }
 
     // 3. 正常 STEP は素通し (= zero-overhead)
+    if (loose) *loose = orphan_faces.size();
     if (!has_orphans) return compound;
 
     // 4. 縫合 → Shell ごとに MakeSolid → 新 compound 構築
@@ -438,7 +444,10 @@ static TopoDS_Shape try_sew_orphan_faces(
     for (const auto& s : existing_solids) bb.Add(new_compound, s);
     for (TopExp_Explorer sx(sewn, TopAbs_SHELL); sx.More(); sx.Next()) {
         BRepBuilderAPI_MakeSolid mk(TopoDS::Shell(sx.Current()));
-        if (mk.IsDone()) bb.Add(new_compound, mk.Solid());
+        if (mk.IsDone()) {
+            bb.Add(new_compound, mk.Solid());
+            if (sewnSolids) ++*sewnSolids;
+        }
     }
 
     // 5. colormap キー remap (color path のみ)
@@ -452,6 +461,17 @@ static TopoDS_Shape try_sew_orphan_faces(
                     sewer.Modified(old_face).TShape().get());
                 (*colorMap)[new_id] = it->second;
             }
+        }
+    }
+
+    // The faces' names follow their faces the same way (WorldView). The name is
+    // copied first, as inserting may rehash the map under the iterator.
+    if (nameMap) {
+        for (const auto& old_face : orphan_faces) {
+            auto it = nameMap->find(reinterpret_cast<uint64_t>(old_face.TShape().get()));
+            if (it == nameMap->end() || !sewer.IsModified(old_face)) continue;
+            std::string name = it->second;
+            (*nameMap)[reinterpret_cast<uint64_t>(sewer.Modified(old_face).TShape().get())] = name;
         }
     }
 
@@ -672,6 +692,11 @@ double shape_volume(const TopoDS_Solid& shape) {
     GProp_GProps props;
     BRepGProp::VolumeProperties(shape, props);
     return props.Mass();
+}
+
+// WorldView: OCCT's checker over the whole solid.
+bool shape_is_valid(const TopoDS_Solid& shape) {
+    return BRepCheck_Analyzer(shape).IsValid();
 }
 
 void shape_center_of_mass(const TopoDS_Solid& shape,
@@ -1985,6 +2010,9 @@ void write_brep_stream(const std::vector<TopoDS_Solid>& solids, RustWriter& writ
 
 #include <StepVisual_OverRidingStyledItem.hxx>
 #include <StepShape_ShapeRepresentation.hxx>
+#include <StepShape_Face.hxx>
+#include <Interface_InterfaceModel.hxx>
+#include <XSControl_TransferReader.hxx>
 #include <Transfer_TransientProcess.hxx>
 #include <Interface_Graph.hxx>
 #include <Interface_EntityIterator.hxx>
@@ -2092,11 +2120,38 @@ static double millimetres_per(uint8_t unit) {
     return UnitsMethods::GetLengthUnitScale(static_cast<UnitsMethods_LengthUnit>(unit), UnitsMethods_LengthUnit_Millimeter);
 }
 
-std::unique_ptr<std::vector<TopoDS_Solid>> read_step_color_stream(
-    RustReader&          reader,
-    uint8_t              unit,
-    rust::Vec<uint64_t>& out_ids,
-    rust::Vec<float>&    out_rgb)
+// WorldView: each face's own name as the file gives it, its ADVANCED_FACE's (the
+// representation item's), as write_face_names writes it, keyed by the face read.
+// Empty names are left out, and so is "NONE", which writers give a face with none.
+static void read_face_names(const Handle(Transfer_TransientProcess)& tp,
+                            std::unordered_map<uint64_t, std::string>& out)
+{
+    Handle(Interface_InterfaceModel) model = tp->Model();
+    if (model.IsNull()) return;
+    for (int i = 1; i <= model->NbEntities(); i++) {
+        Handle(StepShape_Face) face = Handle(StepShape_Face)::DownCast(model->Value(i));
+        if (face.IsNull() || face->Name().IsNull()) continue;
+        std::string name = face->Name()->ToCString();
+        if (name.empty() || name == "NONE") continue;
+        int index = tp->MapIndex(face);
+        if (index <= 0) continue;
+        TopoDS_Shape shape = TransferBRep::ShapeResult(tp->MapItem(index));
+        if (shape.IsNull() || shape.ShapeType() != TopAbs_FACE) continue;
+        out[reinterpret_cast<uint64_t>(shape.TShape().get())] = name;
+    }
+}
+
+// The reader behind both STEP read calls. With `names`, it also reads the faces'
+// names, keeping those of faces in the solids returned, and counts what the
+// sewing did into `loose` and `sewn` (WorldView).
+static std::unique_ptr<std::vector<TopoDS_Solid>> read_step_stream(
+    RustReader&                                 reader,
+    uint8_t                                     unit,
+    rust::Vec<uint64_t>&                        out_ids,
+    rust::Vec<float>&                           out_rgb,
+    std::unordered_map<uint64_t, std::string>*  names,
+    size_t*                                     loose,
+    size_t*                                     sewn)
 {
     STEPControl_Reader step_reader;
     RustReadStreambuf sbuf(reader);
@@ -2128,9 +2183,11 @@ std::unique_ptr<std::vector<TopoDS_Solid>> read_step_color_stream(
     std::unordered_map<uint64_t, std::array<float, 3>> colorMap;
     collect_colors(painted, colorMap);
 
+    if (names) read_face_names(step_reader.WS()->TransferReader()->TransientProcess(), *names);
+
     // Recover Solids from disjoint shells / loose faces (#129); also remaps
     // colorMap keys for faces whose TShape* changed during sewing.
-    TopoDS_Shape post = try_sew_orphan_faces(compound, &colorMap);
+    TopoDS_Shape post = try_sew_orphan_faces(compound, &colorMap, names, loose, sewn);
 
     // Walk the POST-processed shape so sewing's new TShape* are picked up, and
     // entries it no longer holds are dropped by not being reached.
@@ -2150,7 +2207,48 @@ std::unique_ptr<std::vector<TopoDS_Solid>> read_step_color_stream(
         emit(ex.Current());
     }
 
+    if (names) {
+        std::unordered_map<uint64_t, std::string> kept;
+        for (TopExp_Explorer ex(post, TopAbs_FACE); ex.More(); ex.Next()) {
+            uint64_t id = reinterpret_cast<uint64_t>(ex.Current().TShape().get());
+            auto it = names->find(id);
+            if (it != names->end()) kept[id] = it->second;
+        }
+        *names = std::move(kept);
+    }
+
     return solids_of(post);
+}
+
+std::unique_ptr<std::vector<TopoDS_Solid>> read_step_color_stream(
+    RustReader&          reader,
+    uint8_t              unit,
+    rust::Vec<uint64_t>& out_ids,
+    rust::Vec<float>&    out_rgb)
+{
+    return read_step_stream(reader, unit, out_ids, out_rgb, nullptr, nullptr, nullptr);
+}
+
+std::unique_ptr<std::vector<TopoDS_Solid>> read_step_named_stream(
+    RustReader&          reader,
+    uint8_t              unit,
+    rust::Vec<uint64_t>& out_ids,
+    rust::Vec<float>&    out_rgb,
+    rust::Vec<uint64_t>& out_name_ids,
+    rust::Vec<uint8_t>&  out_names,
+    rust::Vec<uint64_t>& out_healing)
+{
+    std::unordered_map<uint64_t, std::string> names;
+    size_t loose = 0, sewn = 0;
+    auto solids = read_step_stream(reader, unit, out_ids, out_rgb, &names, &loose, &sewn);
+    for (const auto& [id, name] : names) {
+        out_name_ids.push_back(id);
+        for (char c : name) out_names.push_back(static_cast<uint8_t>(c));
+        out_names.push_back(0);
+    }
+    out_healing.push_back(loose);
+    out_healing.push_back(sewn);
+    return solids;
 }
 
 

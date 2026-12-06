@@ -37,3 +37,15 @@ pub enum Unit {
 	Meter = 6,
 	Centimeter = 10,
 }
+
+/// What `Solid::read_step_named` had to do, beyond reading, to make solids of a
+/// file: faces lying loose, in no solid, are sewn into shells, and each closed
+/// shell is made a solid. A file of whole solids needs neither. WorldView's
+/// addition (WORLDVIEW.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StepHealing {
+	/// The file's faces that lay in no solid, given to the sewing.
+	pub loose_faces: usize,
+	/// The solids made of the shells the sewing closed.
+	pub sewn_solids: usize,
+}

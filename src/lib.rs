@@ -21,7 +21,7 @@ pub use common::{
 	error::Error,
 	frame::Frame,
 	mesh::{Mesh, Scene2D, SceneOption, Tessellation},
-	step::{Step, Unit, WriteAssembly},
+	step::{Step, StepHealing, Unit, WriteAssembly},
 	surface::{Surface, SurfaceKind},
 };
 // Re-export glam types
