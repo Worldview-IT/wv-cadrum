@@ -2234,10 +2234,38 @@ struct StyleWriter {
     }
 };
 
+// WorldView: each named face's STEP items (its ADVANCED_FACE) take the name, the
+// representation item's own, as STEPCAFControl_Writer does for a named sub-shape.
+static void write_face_names(const Handle(Transfer_FinderProcess)& fp, const TopoDS_Shape& shape,
+                             rust::Slice<const uint64_t> name_ids, rust::Str names)
+{
+    if (name_ids.empty()) return;
+    std::unordered_map<uint64_t, std::string> named;
+    std::string all(names.data(), names.size());
+    size_t at = 0;
+    for (size_t i = 0; i < name_ids.size(); i++) {
+        size_t end = all.find('\0', at);
+        if (end == std::string::npos) throw std::runtime_error("face names: fewer names than faces");
+        named[name_ids[i]] = all.substr(at, end - at);
+        at = end + 1;
+    }
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+        auto it = named.find(reinterpret_cast<uint64_t>(ex.Current().TShape().get()));
+        if (it == named.end()) continue;
+        NCollection_Sequence<Handle(StepRepr_RepresentationItem)> items;
+        find_entities(fp, ex.Current(), items);
+        for (const Handle(StepRepr_RepresentationItem)& item : items) {
+            item->SetName(new TCollection_HAsciiString(it->second.c_str()));
+        }
+    }
+}
+
 void write_step_color_stream(
     const std::vector<TopoDS_Solid>& solids,
     rust::Slice<const uint64_t>      ids,
     rust::Slice<const float>         rgb,
+    rust::Slice<const uint64_t>      name_ids,
+    rust::Str                        names,
     uint8_t                          assembly,
     uint8_t                          unit,
     RustWriter&                      writer)
@@ -2269,6 +2297,7 @@ void write_step_color_stream(
         product->SetId(name);
         product->SetName(name);
     }
+    write_face_names(fp, shape, name_ids, names);
 
     STEPConstruct_Styles styles(ws);
     Handle(StepRepr_RepresentationContext) context = styles.FindContext(shape);

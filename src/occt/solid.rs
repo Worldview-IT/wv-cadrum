@@ -487,6 +487,13 @@ impl SolidStruct for Solid {
 	where
 		Self: 'a,
 	{
+		Self::write_step_named(solids, &std::collections::HashMap::new(), writer, step)
+	}
+
+	fn write_step_named<'a, W: std::io::Write>(solids: impl IntoIterator<Item = &'a Self>, names: &std::collections::HashMap<u64, String>, writer: &mut W, step: Step) -> Result<(), Error>
+	where
+		Self: 'a,
+	{
 		let solids: Vec<&Solid> = solids.into_iter().collect();
 		let vec = Solid::to_ffi(solids.iter().copied());
 		// A key repeated across solids is sent twice; C++ keeps the later one.
@@ -496,8 +503,19 @@ impl SolidStruct for Solid {
 			ids.push(id);
 			rgb.extend_from_slice(&[c.r, c.g, c.b]);
 		}
+		// The names go across as one string, each ended by a NUL, in `name_ids`' order.
+		let mut name_ids: Vec<u64> = Vec::new();
+		let mut joined = String::new();
+		for (&id, name) in names {
+			if name.contains('\0') {
+				return Err(Error::Validation(format!("step: face name {name:?} holds a NUL")));
+			}
+			name_ids.push(id);
+			joined.push_str(name);
+			joined.push('\0');
+		}
 		let mut rust_writer = RustWriter::from_ref(writer);
-		ffi::write_step_color_stream(&vec, &ids, &rgb, step.assembly as u8, step.unit as u8, &mut rust_writer).map_err(|e| Error::Io(std::io::Error::other(format!("step: {}", e.what()))))
+		ffi::write_step_color_stream(&vec, &ids, &rgb, &name_ids, &joined, step.assembly as u8, step.unit as u8, &mut rust_writer).map_err(|e| Error::Io(std::io::Error::other(format!("step: {}", e.what()))))
 	}
 
 	fn write_brep<'a, W: std::io::Write>(solids: impl IntoIterator<Item = &'a Self>, writer: &mut W) -> Result<(), Error>

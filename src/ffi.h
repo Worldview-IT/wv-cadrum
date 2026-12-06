@@ -427,11 +427,14 @@ std::unique_ptr<std::vector<TopoDS_Solid>> read_step_color_stream(
     rust::Vec<float>&    out_rgb);
 
 // A solid id is written as one styled_item on that solid; a face style, being the
-// more specific one, overrides it.
+// more specific one, overrides it. A face in `name_ids` takes the matching name
+// from `names` (each ended by a NUL) as its ADVANCED_FACE's name (WorldView).
 void write_step_color_stream(
     const std::vector<TopoDS_Solid>& solids,
     rust::Slice<const uint64_t>      ids,
     rust::Slice<const float>         rgb,
+    rust::Slice<const uint64_t>      name_ids,
+    rust::Str                        names,
     uint8_t                          assembly,
     uint8_t                          unit,
     RustWriter&                      writer);

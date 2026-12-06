@@ -665,6 +665,13 @@ pub trait SolidStruct: Sized + Clone + Debug + Transform + Scale {
 	fn write_step<'a, W: std::io::Write>(solids: impl IntoIterator<Item = &'a Self>, writer: &mut W, step: Step) -> Result<(), Error>
 	where
 		Self: 'a;
+	/// `write_step` with faces named: a face whose `id` is a key of `names` is
+	/// written as an `ADVANCED_FACE` of that name (its representation item's
+	/// name, which OCCT reads back with `read.stepcaf.subshapes.name`).
+	/// WorldView's addition (WORLDVIEW.md).
+	fn write_step_named<'a, W: std::io::Write>(solids: impl IntoIterator<Item = &'a Self>, names: &std::collections::HashMap<u64, String>, writer: &mut W, step: Step) -> Result<(), Error>
+	where
+		Self: 'a;
 	fn write_brep<'a, W: std::io::Write>(solids: impl IntoIterator<Item = &'a Self>, writer: &mut W) -> Result<(), Error>
 	where
 		Self: 'a;

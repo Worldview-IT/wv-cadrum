@@ -30,6 +30,15 @@ to OCCT's build are published, as the LGPL asks. Upstream is kept as the
   resources, and under Ninja the flag reaches MSVC's preprocessor as a file
   name, so it now goes to non-MSVC targets only.
 
+- **Faces named in STEP** (`Solid::write_step_named`). The writer takes a
+  name for each face, by its `id`, and writes it as the face's
+  `ADVANCED_FACE` name: the representation item's own, which OCCT's reader
+  takes back with `read.stepcaf.subshapes.name`. SpeakerForge names a
+  cabinet's faces by what made them (`front`, `cavity back`, `driver 1`), so
+  its STEP export says the same. It is upstream's colour writer with one more
+  pass over the faces, without XCAF, so TKXCAF stays out of the link. Plain
+  `write_step` passes no names and writes what it did.
+
 ## Building
 
 The `shared` feature needs CMake and a C++ compiler; on Windows, run cargo

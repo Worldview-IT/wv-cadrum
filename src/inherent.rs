@@ -203,6 +203,9 @@ impl Solid {
 	pub fn write_step<'a, W: std::io::Write>(solids: impl IntoIterator<Item = &'a Solid>, writer: &mut W, step: Step) -> Result<(), Error> {
 		<Self as SolidStruct>::write_step(solids, writer, step)
 	}
+	pub fn write_step_named<'a, W: std::io::Write>(solids: impl IntoIterator<Item = &'a Solid>, names: &std::collections::HashMap<u64, String>, writer: &mut W, step: Step) -> Result<(), Error> {
+		<Self as SolidStruct>::write_step_named(solids, names, writer, step)
+	}
 	pub fn write_brep<'a, W: std::io::Write>(solids: impl IntoIterator<Item = &'a Solid>, writer: &mut W) -> Result<(), Error> {
 		<Self as SolidStruct>::write_brep(solids, writer)
 	}
