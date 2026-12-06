@@ -107,7 +107,7 @@ use crate::common::color::Color;
 use crate::common::error::Error;
 use crate::common::frame::Frame;
 use crate::common::mesh::{Mesh, Tessellation};
-use crate::common::step::Step;
+use crate::common::step::{Step, StepHealing};
 use crate::common::surface::Surface;
 use glam::{DMat3, DQuat, DVec3};
 use std::fmt::Debug;
@@ -447,6 +447,9 @@ pub trait SolidStruct: Sized + Clone + Debug + Transform + Scale {
 	// --- Queries ---
 	/// Volume of the solid (uniform density).
 	fn volume(&self) -> f64;
+	/// Whether OCCT's checker (`BRepCheck_Analyzer`) finds the solid sound: its
+	/// faces, edges and shells well formed. WorldView's addition (WORLDVIEW.md).
+	fn is_valid(&self) -> bool;
 	/// Total surface area of the solid.
 	fn area(&self) -> f64 {
 		self.iter_face().map(FaceStruct::area).sum()
@@ -659,6 +662,12 @@ pub trait SolidStruct: Sized + Clone + Debug + Transform + Scale {
 	// solids. Putting them on Solid concentrates the type's surface and keeps
 	// the crate root free of generic names like `mesh` / `write_step`.
 	fn read_step<R: std::io::Read>(reader: &mut R, step: Step) -> Result<Vec<Self>, Error>;
+	/// `read_step` with each named face's name, by its `id`, as the file gives
+	/// it: the face's `ADVANCED_FACE` name, as `write_step_named` writes it
+	/// (empty names and `NONE` are left out). With it, what the reader had to
+	/// do to make solids ([`StepHealing`]). WorldView's addition (WORLDVIEW.md).
+	#[allow(clippy::type_complexity)]
+	fn read_step_named<R: std::io::Read>(reader: &mut R, step: Step) -> Result<(Vec<Self>, std::collections::HashMap<u64, String>, StepHealing), Error>;
 	/// BRep is OCCT's `BinTools` binary format. The ASCII `BRepTools` flavour is not
 	/// supported — see `notes/20260714-BRep_textを捨てて前置マジックに移行.md`.
 	fn read_brep<R: std::io::Read>(reader: &mut R) -> Result<Vec<Self>, Error>;

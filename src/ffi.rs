@@ -59,6 +59,8 @@ mod ffi_bridge {
 		// ==================== STEP I/O ====================
 
 		fn read_step_color_stream(reader: &mut RustReader, unit: u8, out_ids: &mut Vec<u64>, out_rgb: &mut Vec<f32>) -> Result<UniquePtr<CxxVector<TopoDS_Solid>>>;
+		// WorldView: the faces' names (NUL-ended, in `out_name_ids`' order) and [loose faces sewn, solids made].
+		fn read_step_named_stream(reader: &mut RustReader, unit: u8, out_ids: &mut Vec<u64>, out_rgb: &mut Vec<f32>, out_name_ids: &mut Vec<u64>, out_names: &mut Vec<u8>, out_healing: &mut Vec<u64>) -> Result<UniquePtr<CxxVector<TopoDS_Solid>>>;
 
 		fn write_step_color_stream(shape: &CxxVector<TopoDS_Solid>, ids: &[u64], rgb: &[f32], name_ids: &[u64], names: &str, assembly: u8, unit: u8, writer: &mut RustWriter) -> Result<()>;
 
@@ -92,6 +94,7 @@ mod ffi_bridge {
 
 		// ==================== Shape Queries ====================
 		fn shape_volume(shape: &TopoDS_Solid) -> f64;
+		fn shape_is_valid(shape: &TopoDS_Solid) -> bool;
 		fn shape_center_of_mass(shape: &TopoDS_Solid, x: &mut f64, y: &mut f64, z: &mut f64);
 		fn shape_inertia_tensor(shape: &TopoDS_Solid, m00: &mut f64, m01: &mut f64, m02: &mut f64, m10: &mut f64, m11: &mut f64, m12: &mut f64, m20: &mut f64, m21: &mut f64, m22: &mut f64);
 		fn shape_contains_point(shape: &TopoDS_Solid, x: f64, y: f64, z: f64) -> bool;

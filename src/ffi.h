@@ -172,6 +172,7 @@ std::unique_ptr<TopoDS_Solid> transform_mirror(
 // ==================== Shape Queries ====================
 
 double shape_volume(const TopoDS_Solid& shape);
+bool shape_is_valid(const TopoDS_Solid& shape);
 void shape_center_of_mass(const TopoDS_Solid& shape,
     double& x, double& y, double& z);
 void shape_inertia_tensor(const TopoDS_Solid& shape,
@@ -425,6 +426,17 @@ std::unique_ptr<std::vector<TopoDS_Solid>> read_step_color_stream(
     uint8_t              unit,
     rust::Vec<uint64_t>& out_ids,
     rust::Vec<float>&    out_rgb);
+
+// read_step_color_stream, with each named face's id and name (each name ended by
+// a NUL), and what the sewing did: the loose faces sewn, the solids made (WorldView).
+std::unique_ptr<std::vector<TopoDS_Solid>> read_step_named_stream(
+    RustReader&          reader,
+    uint8_t              unit,
+    rust::Vec<uint64_t>& out_ids,
+    rust::Vec<float>&    out_rgb,
+    rust::Vec<uint64_t>& out_name_ids,
+    rust::Vec<uint8_t>&  out_names,
+    rust::Vec<uint64_t>& out_healing);
 
 // A solid id is written as one styled_item on that solid; a face style, being the
 // more specific one, overrides it. A face in `name_ids` takes the matching name

@@ -38,6 +38,14 @@ to OCCT's build are published, as the LGPL asks. Upstream is kept as the
   its STEP export says the same. It is upstream's colour writer with one more
   pass over the faces, without XCAF, so TKXCAF stays out of the link. Plain
   `write_step` passes no names and writes what it did.
+- **Faces' names read from STEP** (`Solid::read_step_named`). The reader's
+  counterpart: each face's `ADVANCED_FACE` name, by the face's `id` (empty
+  names and `NONE`, which writers give a face with none, are left out),
+  with what the reader had to do to make solids (`StepHealing`: the loose
+  faces it sewed, the solids it made of them). Names follow their faces
+  through the sewing as colours do. `Solid::is_valid` asks OCCT's checker
+  (`BRepCheck_Analyzer`) whether a solid is sound. SpeakerForge's STEP
+  import reports both.
 
 ## Building
 

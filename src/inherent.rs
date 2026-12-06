@@ -137,6 +137,9 @@ impl Solid {
 	pub fn volume(&self) -> f64 {
 		<Self as SolidStruct>::volume(self)
 	}
+	pub fn is_valid(&self) -> bool {
+		<Self as SolidStruct>::is_valid(self)
+	}
 	pub fn area(&self) -> f64 {
 		<Self as SolidStruct>::area(self)
 	}
@@ -196,6 +199,10 @@ impl Solid {
 	}
 	pub fn read_step<R: std::io::Read>(reader: &mut R, step: Step) -> Result<Vec<Solid>, Error> {
 		<Self as SolidStruct>::read_step(reader, step)
+	}
+	#[allow(clippy::type_complexity)]
+	pub fn read_step_named<R: std::io::Read>(reader: &mut R, step: Step) -> Result<(Vec<Solid>, std::collections::HashMap<u64, String>, crate::StepHealing), Error> {
+		<Self as SolidStruct>::read_step_named(reader, step)
 	}
 	pub fn read_brep<R: std::io::Read>(reader: &mut R) -> Result<Vec<Solid>, Error> {
 		<Self as SolidStruct>::read_brep(reader)
