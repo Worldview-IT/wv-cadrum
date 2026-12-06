@@ -120,3 +120,25 @@ fn step_unit_is_attached_on_write_and_converted_on_read() {
 	assert!(near(size(Unit::Millimeter, &millimetres), DVec3::new(1.0, 2.0, 3.0)), "the default round trip is unchanged");
 	assert!(near(size(Unit::Meter, &millimetres), DVec3::new(0.001, 0.002, 0.003)), "millimetres read as metres");
 }
+
+#[test]
+fn step_face_names_are_written_on_their_faces() {
+	// WorldView's addition: a named face's ADVANCED_FACE carries the name; the rest stay unnamed.
+	let cube = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+	let ids: Vec<u64> = cube.iter_face().map(|f| f.id()).collect();
+	assert_eq!(ids.len(), 6);
+	let names: std::collections::HashMap<u64, String> = ids.iter().take(5).enumerate().map(|(i, &id)| (id, format!("face {i}"))).collect();
+	let mut buf = Vec::new();
+	Solid::write_step_named([&cube], &names, &mut buf, Default::default()).unwrap();
+	let text = String::from_utf8_lossy(&buf).replace(['\r', '\n'], "");
+	for i in 0..5 {
+		assert_eq!(text.matches(&format!("ADVANCED_FACE('face {i}'")).count(), 1, "face {i}");
+	}
+	assert_eq!(text.matches("ADVANCED_FACE(''").count(), 1);
+	// It still reads back as the same solid.
+	let read = Solid::read_step(&mut buf.as_slice(), Default::default()).unwrap();
+	assert!((read[0].volume() - 1000.0).abs() < 1e-6);
+	// A name that would end early is refused.
+	let bad = std::collections::HashMap::from([(ids[0], "a\0b".to_string())]);
+	assert!(Solid::write_step_named([&cube], &bad, &mut Vec::new(), Default::default()).is_err());
+}

@@ -60,7 +60,7 @@ mod ffi_bridge {
 
 		fn read_step_color_stream(reader: &mut RustReader, unit: u8, out_ids: &mut Vec<u64>, out_rgb: &mut Vec<f32>) -> Result<UniquePtr<CxxVector<TopoDS_Solid>>>;
 
-		fn write_step_color_stream(shape: &CxxVector<TopoDS_Solid>, ids: &[u64], rgb: &[f32], assembly: u8, unit: u8, writer: &mut RustWriter) -> Result<()>;
+		fn write_step_color_stream(shape: &CxxVector<TopoDS_Solid>, ids: &[u64], rgb: &[f32], name_ids: &[u64], names: &str, assembly: u8, unit: u8, writer: &mut RustWriter) -> Result<()>;
 
 		// ==================== Builders (solid → solid with history) ====================
 
