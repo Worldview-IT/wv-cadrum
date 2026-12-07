@@ -469,17 +469,22 @@ impl SolidStruct for Solid {
 	}
 
 	fn read_step_named<R: std::io::Read>(reader: &mut R, step: Step) -> Result<(Vec<Self>, std::collections::HashMap<u64, String>, StepHealing), Error> {
+		Self::read_step_healed(reader, step, 0.0)
+	}
+
+	fn read_step_healed<R: std::io::Read>(reader: &mut R, step: Step, tolerance: f64) -> Result<(Vec<Self>, std::collections::HashMap<u64, String>, StepHealing), Error> {
 		let mut rust_reader = RustReader::from_ref(reader);
 		let mut ids: Vec<u64> = Default::default();
 		let mut rgb: Vec<f32> = Default::default();
 		let mut name_ids: Vec<u64> = Default::default();
 		let mut names: Vec<u8> = Default::default();
 		let mut healing: Vec<u64> = Default::default();
-		let solids = ffi::read_step_named_stream(&mut rust_reader, step.unit as u8, &mut ids, &mut rgb, &mut name_ids, &mut names, &mut healing).map_err(|e| Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("step: {}", e.what()))))?;
+		let mut gap = 0.0;
+		let solids = ffi::read_step_named_stream(&mut rust_reader, step.unit as u8, tolerance, &mut ids, &mut rgb, &mut name_ids, &mut names, &mut healing, &mut gap).map_err(|e| Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("step: {}", e.what()))))?;
 		let colormap: std::collections::HashMap<u64, Color> = ids.into_iter().zip(rgb.chunks_exact(3)).map(|(id, c)| (id, Color { r: c[0], g: c[1], b: c[2] })).collect();
 		// Each name ends with a NUL, so the split's last, empty piece has no id and the zip drops it.
 		let names = name_ids.into_iter().zip(names.split(|&b| b == 0)).map(|(id, n)| (id, String::from_utf8_lossy(n).into_owned())).collect();
-		let healing = StepHealing { loose_faces: healing[0] as usize, sewn_solids: healing[1] as usize };
+		let healing = StepHealing { loose_faces: healing[0] as usize, sewn_solids: healing[1] as usize, gaps: healing[2] as usize, gap, open_edges: healing[3] as usize };
 		Ok((Solid::from_ffi(&solids, &colormap, &[]), names, healing))
 	}
 

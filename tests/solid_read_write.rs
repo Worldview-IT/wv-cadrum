@@ -180,3 +180,123 @@ fn read_step_named_says_what_it_sewed() {
 	let mut again = std::fs::File::open("steps/multicolor_solvespace.step").unwrap();
 	assert_eq!(Solid::read_step(&mut again, Default::default()).unwrap().len(), read.len());
 }
+
+/// A 100 mm cube as a STEP file of six faces that share nothing, each drawn in
+/// from its edges by `inset`, so that neighbours miss each other by it: loose,
+/// or with `solid` as one solid's closed shell. Face `i` is named `side i`,
+/// and `skip` leaves one out.
+fn gappy_cube(inset: f64, solid: bool, skip: Option<usize>) -> Vec<u8> {
+	let mut lines: Vec<String> = Vec::new();
+	let mut add = |s: String| -> usize {
+		lines.push(format!("#{}={s};", lines.len() + 1));
+		lines.len()
+	};
+	let mut faces = Vec::new();
+	for i in (0..6).filter(|&i| Some(i) != skip) {
+		// The axis it faces along, which way, and the two it spans, right-handed about its normal.
+		let (axis, out) = (i / 2, if i % 2 == 0 { 1.0 } else { -1.0 });
+		let (u, v) = if out > 0.0 { ((axis + 1) % 3, (axis + 2) % 3) } else { ((axis + 2) % 3, (axis + 1) % 3) };
+		let corner = |a: f64, b: f64| {
+			let mut p = [0.0; 3];
+			p[axis] = if out > 0.0 { 100.0 } else { 0.0 };
+			p[u] = if a > 0.0 { 100.0 - inset } else { inset };
+			p[v] = if b > 0.0 { 100.0 - inset } else { inset };
+			p
+		};
+		let ring = [corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)];
+		let point = |add: &mut dyn FnMut(String) -> usize, p: [f64; 3]| add(format!("CARTESIAN_POINT('',({:?},{:?},{:?}))", p[0], p[1], p[2]));
+		let dir = |add: &mut dyn FnMut(String) -> usize, p: [f64; 3]| add(format!("DIRECTION('',({:?},{:?},{:?}))", p[0], p[1], p[2]));
+		let points = ring.map(|p| point(&mut add, p));
+		let vertices = points.map(|p| add(format!("VERTEX_POINT('',#{p})")));
+		let mut edges = Vec::new();
+		for k in 0..4 {
+			let (a, b) = (ring[k], ring[(k + 1) % 4]);
+			let d = dir(&mut add, std::array::from_fn(|j| (b[j] - a[j]).signum() * f64::from(u8::from(b[j] != a[j]))));
+			let vector = add(format!("VECTOR('',#{d},1.)"));
+			let line = add(format!("LINE('',#{},#{vector})", points[k]));
+			let edge = add(format!("EDGE_CURVE('',#{},#{},#{line},.T.)", vertices[k], vertices[(k + 1) % 4]));
+			edges.push(format!("#{}", add(format!("ORIENTED_EDGE('',*,*,#{edge},.T.)"))));
+		}
+		let ring_loop = add(format!("EDGE_LOOP('',({}))", edges.join(",")));
+		let bound = add(format!("FACE_OUTER_BOUND('',#{ring_loop},.T.)"));
+		let unit = |k: usize, by: f64| std::array::from_fn(|j| if j == k { by } else { 0.0 });
+		let (normal, x) = (dir(&mut add, unit(axis, out)), dir(&mut add, unit(u, 1.0)));
+		let placed = add(format!("AXIS2_PLACEMENT_3D('',#{},#{normal},#{x})", points[0]));
+		let plane = add(format!("PLANE('',#{placed})"));
+		faces.push(format!("#{}", add(format!("ADVANCED_FACE('side {i}',(#{bound}),#{plane},.T.)"))));
+	}
+	let shape = if solid {
+		let shell = add(format!("CLOSED_SHELL('',({}))", faces.join(",")));
+		add(format!("MANIFOLD_SOLID_BREP('',#{shell})"))
+	} else {
+		let shells: Vec<String> = faces.iter().map(|f| format!("#{}", add(format!("OPEN_SHELL('',({f}))")))).collect();
+		add(format!("SHELL_BASED_SURFACE_MODEL('',({}))", shells.join(",")))
+	};
+	let mm = add("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))".into());
+	let rad = add("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))".into());
+	let sr = add("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())".into());
+	let near = add(format!("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#{mm},'distance_accuracy_value','')"));
+	let context = add(format!("(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{near}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{mm},#{rad},#{sr}))REPRESENTATION_CONTEXT('',''))"));
+	let kind = if solid { "ADVANCED_BREP_SHAPE_REPRESENTATION" } else { "MANIFOLD_SURFACE_SHAPE_REPRESENTATION" };
+	let shown = add(format!("{kind}('',(#{shape}),#{context})"));
+	let app = add("APPLICATION_CONTEXT('automotive design')".into());
+	let product_context = add(format!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
+	let product = add(format!("PRODUCT('cube','cube','',(#{product_context}))"));
+	let formation = add(format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"));
+	let design = add(format!("PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')"));
+	let definition = add(format!("PRODUCT_DEFINITION('design','',#{formation},#{design})"));
+	let its_shape = add(format!("PRODUCT_DEFINITION_SHAPE('','',#{definition})"));
+	add(format!("SHAPE_DEFINITION_REPRESENTATION(#{its_shape},#{shown})"));
+	format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('cube','2026-12-07T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n", lines.join("\n")).into_bytes()
+}
+
+#[test]
+fn read_step_healed_sews_loose_faces_across_their_gaps() {
+	let file = gappy_cube(0.05, false, None);
+	// A plain read leaves them apart.
+	let (read, _, _) = Solid::read_step_named(&mut file.as_slice(), Default::default()).unwrap();
+	assert!(!(read.len() == 1 && read[0].is_valid()));
+	let (read, names, healing) = Solid::read_step_healed(&mut file.as_slice(), Default::default(), 0.5).unwrap();
+	assert_eq!(read.len(), 1, "{healing:?}");
+	assert!(read[0].is_valid());
+	assert!((read[0].volume() - 1e6).abs() < 2e3, "{}", read[0].volume());
+	assert_eq!((healing.loose_faces, healing.sewn_solids, healing.gaps, healing.open_edges), (6, 1, 12, 0));
+	// No wider than it took: the gaps are 0.05 to 0.1 mm.
+	assert!((0.05..0.2).contains(&healing.gap), "{}", healing.gap);
+	// Each face keeps its name.
+	let mut seen: Vec<&String> = read[0].iter_face().map(|f| &names[&f.id()]).collect();
+	seen.sort();
+	assert_eq!(seen, ["side 0", "side 1", "side 2", "side 3", "side 4", "side 5"]);
+}
+
+#[test]
+fn read_step_healed_closes_a_solid_whose_faces_do_not_meet() {
+	let file = gappy_cube(0.05, true, None);
+	let (read, _, _) = Solid::read_step_named(&mut file.as_slice(), Default::default()).unwrap();
+	assert!(read.is_empty()); // the reader takes it apart
+	let (read, names, healing) = Solid::read_step_healed(&mut file.as_slice(), Default::default(), 0.5).unwrap();
+	assert_eq!(read.len(), 1);
+	assert!(read[0].is_valid(), "{healing:?}");
+	assert!((read[0].volume() - 1e6).abs() < 2e3, "{}", read[0].volume());
+	assert_eq!((healing.loose_faces, healing.gaps, healing.open_edges), (6, 12, 0));
+	assert_eq!(read[0].iter_face().filter(|f| names.contains_key(&f.id())).count(), 6);
+}
+
+#[test]
+fn read_step_healed_counts_what_stays_open() {
+	// A side missing: no sewing closes it.
+	let file = gappy_cube(0.05, false, Some(0));
+	let (read, _, healing) = Solid::read_step_healed(&mut file.as_slice(), Default::default(), 0.5).unwrap();
+	assert_eq!((healing.loose_faces, healing.open_edges), (5, 4), "{healing:?}");
+	assert!(read.iter().all(|s| !s.is_valid()));
+	// Gaps wider than the tolerance stay.
+	let file = gappy_cube(2.0, false, None);
+	let (_, _, healing) = Solid::read_step_healed(&mut file.as_slice(), Default::default(), 0.5).unwrap();
+	assert_eq!((healing.gaps, healing.open_edges), (0, 24), "{healing:?}");
+	// A sound file needs nothing and reads the same.
+	let cube = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+	let mut buf = Vec::new();
+	Solid::write_step([&cube], &mut buf, Default::default()).unwrap();
+	let (read, _, healing) = Solid::read_step_healed(&mut buf.as_slice(), Default::default(), 0.5).unwrap();
+	assert_eq!((read.len(), healing), (1, StepHealing::default()));
+}

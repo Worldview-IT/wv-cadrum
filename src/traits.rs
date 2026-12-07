@@ -668,6 +668,13 @@ pub trait SolidStruct: Sized + Clone + Debug + Transform + Scale {
 	/// do to make solids ([`StepHealing`]). WorldView's addition (WORLDVIEW.md).
 	#[allow(clippy::type_complexity)]
 	fn read_step_named<R: std::io::Read>(reader: &mut R, step: Step) -> Result<(Vec<Self>, std::collections::HashMap<u64, String>, StepHealing), Error>;
+	/// `read_step_named`, with the loose faces sewn across gaps up to `tolerance`
+	/// (in the unit read), no wider than leaves the fewest edges open. A solid
+	/// whose faces do not meet is read as loose faces, so it is sewn too; any
+	/// other solid is as `read_step_named` reads it. Faces keep their names and
+	/// colours. WorldView's addition (WORLDVIEW.md).
+	#[allow(clippy::type_complexity)]
+	fn read_step_healed<R: std::io::Read>(reader: &mut R, step: Step, tolerance: f64) -> Result<(Vec<Self>, std::collections::HashMap<u64, String>, StepHealing), Error>;
 	/// BRep is OCCT's `BinTools` binary format. The ASCII `BRepTools` flavour is not
 	/// supported — see `notes/20260714-BRep_textを捨てて前置マジックに移行.md`.
 	fn read_brep<R: std::io::Read>(reader: &mut R) -> Result<Vec<Self>, Error>;

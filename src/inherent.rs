@@ -204,6 +204,10 @@ impl Solid {
 	pub fn read_step_named<R: std::io::Read>(reader: &mut R, step: Step) -> Result<(Vec<Solid>, std::collections::HashMap<u64, String>, crate::StepHealing), Error> {
 		<Self as SolidStruct>::read_step_named(reader, step)
 	}
+	#[allow(clippy::type_complexity)]
+	pub fn read_step_healed<R: std::io::Read>(reader: &mut R, step: Step, tolerance: f64) -> Result<(Vec<Solid>, std::collections::HashMap<u64, String>, crate::StepHealing), Error> {
+		<Self as SolidStruct>::read_step_healed(reader, step, tolerance)
+	}
 	pub fn read_brep<R: std::io::Read>(reader: &mut R) -> Result<Vec<Solid>, Error> {
 		<Self as SolidStruct>::read_brep(reader)
 	}

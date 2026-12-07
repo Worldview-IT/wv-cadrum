@@ -42,10 +42,17 @@ pub enum Unit {
 /// file: faces lying loose, in no solid, are sewn into shells, and each closed
 /// shell is made a solid. A file of whole solids needs neither. WorldView's
 /// addition (WORLDVIEW.md).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct StepHealing {
 	/// The file's faces that lay in no solid, given to the sewing.
 	pub loose_faces: usize,
 	/// The solids made of the shells the sewing closed.
 	pub sewn_solids: usize,
+	/// The seams only `Solid::read_step_healed`'s wider sewing joined; it alone
+	/// counts this and the rest.
+	pub gaps: usize,
+	/// The tolerance that sewing took, in the unit read: no gap joined is wider.
+	pub gap: f64,
+	/// The loose faces' edges still open.
+	pub open_edges: usize,
 }
