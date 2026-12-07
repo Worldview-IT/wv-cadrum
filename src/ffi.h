@@ -428,15 +428,19 @@ std::unique_ptr<std::vector<TopoDS_Solid>> read_step_color_stream(
     rust::Vec<float>&    out_rgb);
 
 // read_step_color_stream, with each named face's id and name (each name ended by
-// a NUL), and what the sewing did: the loose faces sewn, the solids made (WorldView).
+// a NUL), and what making solids took (WorldView): the loose faces sewn, the solids
+// made of them, the gaps joined and the edges left open, and the tolerance it took. The
+// last three are of healing, which a `tolerance` over 0 asks for.
 std::unique_ptr<std::vector<TopoDS_Solid>> read_step_named_stream(
     RustReader&          reader,
     uint8_t              unit,
+    double               tolerance,
     rust::Vec<uint64_t>& out_ids,
     rust::Vec<float>&    out_rgb,
     rust::Vec<uint64_t>& out_name_ids,
     rust::Vec<uint8_t>&  out_names,
-    rust::Vec<uint64_t>& out_healing);
+    rust::Vec<uint64_t>& out_healing,
+    double&              out_gap);
 
 // A solid id is written as one styled_item on that solid; a face style, being the
 // more specific one, overrides it. A face in `name_ids` takes the matching name

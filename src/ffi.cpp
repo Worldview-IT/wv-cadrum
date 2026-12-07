@@ -51,6 +51,9 @@
 #include <gp_Pnt2d.hxx>
 #include <gp_Dir2d.hxx>
 #include <ShapeFix_Face.hxx>
+#include <ShapeFix_Shape.hxx>
+#include <ShapeFix_Solid.hxx>
+#include <ShapeBuild_ReShape.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
@@ -476,6 +479,123 @@ static TopoDS_Shape try_sew_orphan_faces(
     }
 
     return new_compound;
+}
+
+// ---------- Healing a STEP file (WorldView) ----------
+
+// The edges a face of `shape` ends at with no face beyond.
+static size_t count_open_edges(const TopoDS_Shape& shape) {
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> faces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, faces);
+    size_t open = 0;
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Edge& edge = TopoDS::Edge(faces.FindKey(i));
+        if (BRep_Tool::Degenerated(edge) || faces(i).Extent() != 1) continue;
+        if (!BRep_Tool::IsClosed(edge, TopoDS::Face(faces(i).First()))) ++open;
+    }
+    return open;
+}
+
+struct StepHeal {
+    size_t loose = 0;   // faces that lay in no solid
+    size_t sewn = 0;    // solids made of them
+    size_t gaps = 0;    // seams only the wider sewing joined
+    double gap = 0;     // the tolerance it took, mm
+    size_t open = 0;    // edges still open
+};
+
+// A face's colour and name follow it to the face that took its place.
+struct FaceFollower {
+    std::unordered_map<uint64_t, std::array<float, 3>>& colors;
+    std::unordered_map<uint64_t, std::string>& names;
+    void follow(const TopoDS_Shape& from, const TopoDS_Shape& to) {
+        if (to.IsNull()) return;
+        uint64_t a = reinterpret_cast<uint64_t>(from.TShape().get());
+        uint64_t b = reinterpret_cast<uint64_t>(to.TShape().get());
+        if (a == b) return;
+        // Copied first, as inserting may rehash the map under the iterator.
+        if (auto it = colors.find(a); it != colors.end()) { auto c = it->second; colors[b] = c; }
+        if (auto it = names.find(a); it != names.end()) { auto n = it->second; names[b] = n; }
+    }
+};
+
+// Sews `faces` as tightly as leaves the fewest edges open: at
+// Precision::Confusion() as a plain read does, then wider a step at a time up
+// to `tolerance`, stopping once nothing is open.
+static TopoDS_Shape sew_up_to(const std::vector<TopoDS_Shape>& faces, double tolerance, StepHeal& heal, FaceFollower& follower) {
+    std::unique_ptr<BRepBuilderAPI_Sewing> best;
+    size_t best_open = 0;
+    double best_at = 0;
+    int first_seams = 0;
+    for (double at = Precision::Confusion();;) {
+        auto sewer = std::make_unique<BRepBuilderAPI_Sewing>(at);
+        for (const auto& f : faces) sewer->Add(f);
+        sewer->Perform();
+        if (!sewer->SewedShape().IsNull()) {
+            size_t open = count_open_edges(sewer->SewedShape());
+            if (!best) first_seams = sewer->NbContigousEdges();
+            if (!best || open < best_open) {
+                best = std::move(sewer);
+                best_open = open;
+                best_at = at;
+            }
+            if (best_open == 0) break;
+        }
+        if (at >= tolerance) break;
+        at = std::min(tolerance, at < 1e-3 ? 1e-3 : at * 2);
+    }
+    if (!best) return TopoDS_Shape();
+    if (best_at > Precision::Confusion()) {
+        heal.gaps = static_cast<size_t>(std::max(0, best->NbContigousEdges() - first_seams));
+        heal.gap = best_at;
+    }
+    for (const auto& f : faces) {
+        if (best->IsModified(f)) follower.follow(f, best->Modified(f));
+    }
+    return best->SewedShape();
+}
+
+// `solid` as ShapeFix leaves it, when the checker then passes it; otherwise as it was.
+static TopoDS_Shape fix_solid(const TopoDS_Shape& solid, double tolerance, FaceFollower& follower) {
+    if (BRepCheck_Analyzer(solid).IsValid()) return solid;
+    Handle(ShapeFix_Shape) fixer = new ShapeFix_Shape(solid);
+    fixer->SetPrecision(Precision::Confusion());
+    fixer->SetMaxTolerance(tolerance);
+    fixer->Perform();
+    TopoDS_Shape fixed = fixer->Shape();
+    if (fixed.IsNull() || !TopExp_Explorer(fixed, TopAbs_SOLID).More() || !BRepCheck_Analyzer(fixed).IsValid()) return solid;
+    for (TopExp_Explorer ex(solid, TopAbs_FACE); ex.More(); ex.Next()) follower.follow(ex.Current(), fixer->Context()->Apply(ex.Current()));
+    return fixed;
+}
+
+// try_sew_orphan_faces' wider counterpart: the loose faces are sewn across gaps
+// up to `tolerance`. A solid is not touched: the reader takes apart one whose
+// faces do not meet, so those are among the loose faces too.
+static TopoDS_Shape heal_step(const TopoDS_Shape& compound, double tolerance, FaceFollower& follower, StepHeal& heal) {
+    BRep_Builder bb;
+    TopoDS_Compound out;
+    bb.MakeCompound(out);
+    std::unordered_set<const TopoDS_TShape*> in_solid;
+    for (TopExp_Explorer sx(compound, TopAbs_SOLID); sx.More(); sx.Next()) {
+        bb.Add(out, sx.Current());
+        for (TopExp_Explorer fx(sx.Current(), TopAbs_FACE); fx.More(); fx.Next()) in_solid.insert(fx.Current().TShape().get());
+    }
+    std::vector<TopoDS_Shape> loose;
+    for (TopExp_Explorer fx(compound, TopAbs_FACE); fx.More(); fx.Next()) {
+        if (in_solid.count(fx.Current().TShape().get()) == 0) loose.push_back(fx.Current());
+    }
+    heal.loose = loose.size();
+    if (loose.empty()) return out;
+    TopoDS_Shape sewn = sew_up_to(loose, tolerance, heal, follower);
+    if (sewn.IsNull()) return out;
+    heal.open = count_open_edges(sewn);
+    for (TopExp_Explorer sx(sewn, TopAbs_SHELL); sx.More(); sx.Next()) {
+        TopoDS_Solid solid = ShapeFix_Solid().SolidFromShell(TopoDS::Shell(sx.Current()));
+        if (solid.IsNull()) continue;
+        bb.Add(out, fix_solid(solid, tolerance, follower));
+        ++heal.sewn;
+    }
+    return out;
 }
 
 // ==================== Builders (solid → solid with history) ====================
@@ -2150,8 +2270,8 @@ static std::unique_ptr<std::vector<TopoDS_Solid>> read_step_stream(
     rust::Vec<uint64_t>&                        out_ids,
     rust::Vec<float>&                           out_rgb,
     std::unordered_map<uint64_t, std::string>*  names,
-    size_t*                                     loose,
-    size_t*                                     sewn)
+    StepHeal*                                   heal,
+    double                                      tolerance)
 {
     STEPControl_Reader step_reader;
     RustReadStreambuf sbuf(reader);
@@ -2187,7 +2307,14 @@ static std::unique_ptr<std::vector<TopoDS_Solid>> read_step_stream(
 
     // Recover Solids from disjoint shells / loose faces (#129); also remaps
     // colorMap keys for faces whose TShape* changed during sewing.
-    TopoDS_Shape post = try_sew_orphan_faces(compound, &colorMap, names, loose, sewn);
+    // With a tolerance, they are sewn across their gaps (WorldView).
+    TopoDS_Shape post;
+    if (heal && tolerance > 0) {
+        FaceFollower follower{colorMap, *names};
+        post = heal_step(compound, tolerance, follower, *heal);
+    } else {
+        post = try_sew_orphan_faces(compound, &colorMap, names, heal ? &heal->loose : nullptr, heal ? &heal->sewn : nullptr);
+    }
 
     // Walk the POST-processed shape so sewing's new TShape* are picked up, and
     // entries it no longer holds are dropped by not being reached.
@@ -2226,28 +2353,30 @@ std::unique_ptr<std::vector<TopoDS_Solid>> read_step_color_stream(
     rust::Vec<uint64_t>& out_ids,
     rust::Vec<float>&    out_rgb)
 {
-    return read_step_stream(reader, unit, out_ids, out_rgb, nullptr, nullptr, nullptr);
+    return read_step_stream(reader, unit, out_ids, out_rgb, nullptr, nullptr, 0);
 }
 
 std::unique_ptr<std::vector<TopoDS_Solid>> read_step_named_stream(
     RustReader&          reader,
     uint8_t              unit,
+    double               tolerance,
     rust::Vec<uint64_t>& out_ids,
     rust::Vec<float>&    out_rgb,
     rust::Vec<uint64_t>& out_name_ids,
     rust::Vec<uint8_t>&  out_names,
-    rust::Vec<uint64_t>& out_healing)
+    rust::Vec<uint64_t>& out_healing,
+    double&              out_gap)
 {
     std::unordered_map<uint64_t, std::string> names;
-    size_t loose = 0, sewn = 0;
-    auto solids = read_step_stream(reader, unit, out_ids, out_rgb, &names, &loose, &sewn);
+    StepHeal heal;
+    auto solids = read_step_stream(reader, unit, out_ids, out_rgb, &names, &heal, tolerance);
     for (const auto& [id, name] : names) {
         out_name_ids.push_back(id);
         for (char c : name) out_names.push_back(static_cast<uint8_t>(c));
         out_names.push_back(0);
     }
-    out_healing.push_back(loose);
-    out_healing.push_back(sewn);
+    for (size_t n : {heal.loose, heal.sewn, heal.gaps, heal.open}) out_healing.push_back(n);
+    out_gap = heal.gap;
     return solids;
 }
 

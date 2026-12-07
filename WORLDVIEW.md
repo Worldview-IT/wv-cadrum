@@ -47,6 +47,13 @@ to OCCT's build are published, as the LGPL asks. Upstream is kept as the
   (`BRepCheck_Analyzer`) whether a solid is sound. SpeakerForge's STEP
   import reports both.
 
+- **A STEP file healed** (`Solid::read_step_healed`). Upstream sews loose
+  faces only where they meet exactly. This sews them across gaps up to a
+  tolerance, trying wider a step at a time and keeping the tightest that
+  leaves the fewest edges open, and runs `ShapeFix_Shape` on what the checker
+  then refuses. `StepHealing` counts the gaps joined and the edges left open.
+  `read_step` and `read_step_named` read as before.
+
 ## Building
 
 The `shared` feature needs CMake and a C++ compiler; on Windows, run cargo

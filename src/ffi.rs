@@ -60,7 +60,7 @@ mod ffi_bridge {
 
 		fn read_step_color_stream(reader: &mut RustReader, unit: u8, out_ids: &mut Vec<u64>, out_rgb: &mut Vec<f32>) -> Result<UniquePtr<CxxVector<TopoDS_Solid>>>;
 		// WorldView: the faces' names (NUL-ended, in `out_name_ids`' order) and [loose faces sewn, solids made].
-		fn read_step_named_stream(reader: &mut RustReader, unit: u8, out_ids: &mut Vec<u64>, out_rgb: &mut Vec<f32>, out_name_ids: &mut Vec<u64>, out_names: &mut Vec<u8>, out_healing: &mut Vec<u64>) -> Result<UniquePtr<CxxVector<TopoDS_Solid>>>;
+		fn read_step_named_stream(reader: &mut RustReader, unit: u8, tolerance: f64, out_ids: &mut Vec<u64>, out_rgb: &mut Vec<f32>, out_name_ids: &mut Vec<u64>, out_names: &mut Vec<u8>, out_healing: &mut Vec<u64>, out_gap: &mut f64) -> Result<UniquePtr<CxxVector<TopoDS_Solid>>>;
 
 		fn write_step_color_stream(shape: &CxxVector<TopoDS_Solid>, ids: &[u64], rgb: &[f32], name_ids: &[u64], names: &str, assembly: u8, unit: u8, writer: &mut RustWriter) -> Result<()>;
 
