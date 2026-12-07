@@ -25,6 +25,15 @@ to OCCT's build are published, as the LGPL asks. Upstream is kept as the
   `cargo test` only when it is inside the profile's output folder
   (`target/release`), which the OCCT build folder is not. So this crate's
   tests, and every crate that depends on it, load them without help.
+- **The shared build keeps every library in `lib/`.** Upstream deletes those it
+  does not link. A library beside this one may need them: Netgen, which
+  SpeakerForge meshes cabinets with, links several more. Off Windows the
+  deletion also took the files a program loads (`libTKernel.so.8.0`). The
+  build has a revision of its own (`SHARED_REVISION`), so an older build in
+  `OCCT_ROOT` is not taken for it. Off Windows the libraries are now copied
+  from `lib/`, where they are, so tests load them there too.
+  `DEP_CADRUM_OCCT_INCLUDE` and `DEP_CADRUM_OCCT_LIB` give a dependent's
+  build script the headers and the libraries to link.
 - **No code page for MSVC's resource compiler.** Upstream passes windres'
   `-C 1252` to every target. Only the shared build compiles OCCT's version
   resources, and under Ninja the flag reaches MSVC's preprocessor as a file
@@ -60,7 +69,7 @@ The `shared` feature needs CMake and a C++ compiler; on Windows, run cargo
 inside the MSVC developer environment (`vcvars64.bat`), with
 `CMAKE_GENERATOR=Ninja` for a parallel build. Visual Studio's build tools
 carry both CMake and Ninja. The first build takes OCCT's full compile; it is
-kept in `target/occt-8_0_2_rev0_shared-<target>/`, or in `OCCT_ROOT` when that
+kept in `target/occt-8_0_2_rev0_shared1-<target>/`, or in `OCCT_ROOT` when that
 is set, which lets several checkouts share one build.
 
 ## What the LGPL asks of whoever ships the DLLs

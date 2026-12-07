@@ -9,6 +9,10 @@ const OCCT_VERSION: &str = "V8_0_2";
 /// Build revision for prebuilt tarballs. Update this when making non-OCCT-breaking changes that require cache invalidation (e.g. patch updates, build script changes, EH encoding changes, etc).
 const BUILD_REVISION: &str = "rev0";
 
+/// The shared build's own revision, bumped when what it keeps or how it is built changes, so an older build is not taken
+/// for it. 1: every library in lib/ is kept.
+const SHARED_REVISION: &str = "1";
+
 fn release_name() -> String {
 	let target = env::var("TARGET").unwrap();
 	let crt_static = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default().contains("crt-static");
@@ -17,7 +21,7 @@ fn release_name() -> String {
 		(Ok("msvc"), false) => format!("{target}-MD"),
 		_ => target,
 	};
-	let shared = if cfg!(feature = "shared") { "_shared" } else { "" };
+	let shared = if cfg!(feature = "shared") { format!("_shared{SHARED_REVISION}") } else { String::new() };
 	format!("occt-{}_{}{}-{}", OCCT_VERSION.trim_start_matches(['V', 'v']), BUILD_REVISION, shared, target.replace('-', "_"))
 }
 
@@ -171,9 +175,11 @@ fn apply_compiler_flags(mut apply: impl FnMut(&str)) {
 	}
 }
 
-/// Where the shared build's runtime libraries are: `bin/` beside `lib/` on Windows, `lib/` itself elsewhere.
+/// Where the shared build's runtime libraries are: `bin/` beside `lib/` on Windows, `lib/` itself elsewhere, where OCCT
+/// installs a `bin/` with no libraries in it.
 fn runtime_dir(occt_lib_dir: &Path) -> PathBuf {
-	occt_lib_dir.parent().map(|p| p.join("bin")).filter(|p| p.is_dir()).unwrap_or_else(|| occt_lib_dir.to_path_buf())
+	let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+	occt_lib_dir.parent().map(|p| p.join("bin")).filter(|p| windows && p.is_dir()).unwrap_or_else(|| occt_lib_dir.to_path_buf())
 }
 
 fn link_occt_libraries(occt_include: &Path, occt_lib_dir: &Path) {
@@ -197,6 +203,9 @@ fn link_occt_libraries(occt_include: &Path, occt_lib_dir: &Path) {
 		}
 		println!("cargo:rustc-link-search=native={}", bin.display());
 		println!("cargo:bin={}", bin.display());
+		// For a dependent that links OCCT itself.
+		println!("cargo:include={}", occt_include.display());
+		println!("cargo:lib={}", occt_lib_dir.display());
 	}
 
 	// Tarball 側が "cadrum" を含む名前の static library を同梱していれば拾う。
@@ -454,7 +463,11 @@ mod source {
 		let keep: Vec<PathBuf> = occt_whitelist.iter().cloned().chain([runtime]).collect();
 		prune_except(&effective_root, &keep, &|_| false).unwrap_or_default();
 		// lib/ 以下でリンクしないものを削除。whitelist に含む lib のみをホワイトリストとして残す。
-		prune_except(&occt_whitelist[1], &[], &|p| OCC_LIBS.iter().any(|lib| p.file_stem().unwrap_or_default().to_string_lossy().ends_with(lib))).unwrap_or_default();
+		// The shared build keeps them all: another library may link OCCT's others (Netgen links TKXCAF), and off Windows
+		// the file a program loads is `libTKernel.so.8.0`, which no name here matches.
+		if !cfg!(feature = "shared") {
+			prune_except(&occt_whitelist[1], &[], &|p| OCC_LIBS.iter().any(|lib| p.file_stem().unwrap_or_default().to_string_lossy().ends_with(lib))).unwrap_or_default();
+		}
 		// LGPL 2.1 §2: keep only patched files; remove everything else.
 		std::fs::remove_dir_all(&source_dir).expect("failed to clear OCCT source tree");
 		for (path, contents) in &patches {
